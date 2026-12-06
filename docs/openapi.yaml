@@ -166,9 +166,28 @@ paths:
         "404":
           $ref: '#/components/responses/RecursoNoEncontrado'
         "409":
-          description: La silla está vendida o bloqueada por otra persona.
+          description: >
+            La silla no se puede bloquear. El campo codigo dice la causa:
+            silla_vendida (ya no se vende) o silla_bloqueada (otra persona la
+            tiene; detalle.vence_en dice cuándo vence su bloqueo).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                bloqueada:
+                  value:
+                    codigo: silla_bloqueada
+                    mensaje: La silla H-15 está bloqueada por otra persona.
+                    detalle:
+                      vence_en: "2026-12-06T21:10:00Z"
         "422":
-          description: Se excedió el límite de boletas por persona.
+          description: >
+            Se excedió el límite de boletas por persona. codigo: limite_excedido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "503":
           $ref: '#/components/responses/ServicioNoDisponible'
 
@@ -219,11 +238,55 @@ paths:
         "404":
           $ref: '#/components/responses/RecursoNoEncontrado'
         "409":
-          description: La Idempotency-Key no coincide con la orden o la orden ya pasó a otro estado.
+          description: >
+            La Idempotency-Key no coincide con la orden o la orden ya pasó a otro
+            estado. codigo: llave_no_coincide u orden_en_otro_estado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "422":
-          description: El pago fue rechazado, el monto no corresponde o la orden venció.
+          description: >
+            El pago no se hizo. El campo codigo dice la causa: pago_rechazado
+            (la pasarela lo rechazó), monto_incorrecto (no coincide con el monto
+            de la orden) u orden_vencida (venció el bloqueo de 10 minutos).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                rechazado:
+                  value:
+                    codigo: pago_rechazado
+                    mensaje: La pasarela rechazó el cobro de la orden orden-123.
         "504":
-          description: La pasarela no respondió dentro del timeout; la silla se libera y el pago puede conciliarse después.
+          description: >
+            La pasarela no respondió en 15 segundos. No se sabe si cobró. La orden
+            queda en sin_respuesta y la silla se libera para la venta. No cree una
+            orden nueva para la misma silla: consulte GET /ordenes/{orden_id} cada
+            Retry-After segundos hasta que la orden llegue a un estado definitivo.
+            Como la silla ya se liberó, si la pasarela termina aprobando el cobro
+            la orden pasa a reembolso_pendiente y se devuelve el dinero; si la
+            pasarela no cobró, pasa a rechazada. En los dos casos, para comprar la
+            silla hay que bloquearla otra vez.
+          headers:
+            Retry-After:
+              description: Segundos que se deben esperar antes de consultar otra vez la orden.
+              schema:
+                type: integer
+                minimum: 1
+                examples: [5]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                sinRespuesta:
+                  value:
+                    codigo: pasarela_sin_respuesta
+                    mensaje: La pasarela no respondió. Consulte el estado de la orden.
+                    detalle:
+                      estado_orden: sin_respuesta
 
 components:
   securitySchemes:
@@ -299,6 +362,21 @@ components:
           type: string
         estado:
           type: string
+          description: >
+            Qué significa cada estado y si es definitivo.
+            creada: la silla está bloqueada y la orden espera el pago; no hay cobro.
+            pago_en_verificacion: el pago se envió a la pasarela y se espera su
+            respuesta; todavía no se sabe si hubo cobro.
+            sin_respuesta: la pasarela no respondió en 15 segundos y la silla se
+            liberó; no se sabe si hubo cobro y la orden se está conciliando.
+            confirmando: el cobro se aprobó y se está registrando la venta.
+            Estados definitivos:
+            pagada: hubo cobro y la silla es del comprador; la boleta se emite
+            después y aparece en GET /mis-boletas.
+            rechazada: no hubo cobro; para comprar hay que bloquear la silla otra vez.
+            reembolso_pendiente: hubo cobro, pero llegó cuando la silla ya se había
+            liberado (por timeout o por vencimiento del bloqueo); se devuelve el
+            dinero y no hay boleta.
           enum:
             - creada
             - pago_en_verificacion
@@ -354,6 +432,31 @@ components:
         vence_en:
           type: string
           format: date-time
+
+    Error:
+      type: object
+      description: Cuerpo de los errores del flujo de compra. El campo codigo dice la causa exacta.
+      required: [codigo, mensaje]
+      properties:
+        codigo:
+          type: string
+          enum:
+            - silla_vendida
+            - silla_bloqueada
+            - limite_excedido
+            - llave_no_coincide
+            - orden_en_otro_estado
+            - pago_rechazado
+            - monto_incorrecto
+            - orden_vencida
+            - pasarela_sin_respuesta
+        mensaje:
+          type: string
+          description: Explicación para mostrar al comprador.
+        detalle:
+          type: object
+          description: Datos adicionales según el codigo, como vence_en o estado_orden.
+          additionalProperties: true
 
     PagoAprobado:
       type: object
