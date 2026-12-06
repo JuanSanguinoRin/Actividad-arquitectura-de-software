@@ -25,9 +25,24 @@ paths:
         comprador puede tomarla.
         Si dos compradores piden la misma silla al mismo tiempo, solo uno la
         obtiene y el otro recibe 409.
-        # ANGELY: aquí van las 2 reglas de negocio (bloqueo de 10 min con
-        # vencimiento y límite de boletas por persona), cada una con su
-        # condición y la respuesta que produce.
+
+
+        Regla 1. Bloqueo de 10 minutos con vencimiento. Cada bloqueo dura 10
+        minutos contados desde que la API responde 201 y su fin queda en
+        vence_en. Mientras el bloqueo está vigente, cualquier otro comprador
+        que pida la misma silla recibe 409. Cuando pasan los 10 minutos sin
+        pago, el bloqueo vence: la silla vuelve a estar disponible y la orden
+        queda vencida. Si el dueño de esa orden intenta pagar después, la API
+        responde 409 (ver la operación de pago) y no le cobra.
+
+
+        Regla 2. Límite de boletas por persona. Cada comprador puede tener como
+        máximo 4 sillas por evento, sumando las boletas ya pagadas y los
+        bloqueos vigentes (supuesto del equipo, porque el caso deja el número
+        a la configuración del organizador, RF-02 y RF-08). Si el comprador ya
+        tiene 4 y pide una silla más del mismo evento, la API responde 422 con
+        el código limite_boletas_excedido y no bloquea la silla. Un bloqueo
+        vencido o un pago rechazado deja de contar para el límite.
       parameters:
         - name: silla_id
           in: path
@@ -42,7 +57,7 @@ paths:
         "401": { $ref: "#/components/responses/NoAutenticado" }
         "404": { description: La silla no existe }
         "409": { description: La silla no está disponible porque está vendida o bloqueada por otra orden vigente }
-        "422": { description: La petición incumple una regla de negocio (ver reglas) }
+        "422": { description: "Regla 2: el comprador ya tiene 4 sillas de este evento entre boletas pagadas y bloqueos vigentes (limite_boletas_excedido); la silla no se bloquea" }
 
   /ordenes/{orden_id}/pago:
     post:
@@ -57,6 +72,9 @@ paths:
         vez y no emite otra boleta.
         Si el cobro se aprueba pero la silla ya es de otra orden, no se vende
         dos veces: la orden queda en reembolso_pendiente y responde 409.
+        Aplica la Regla 1 de la operación de bloqueo: si la petición llega
+        después de vence_en, la API responde 409 con bloqueo_vencido sin
+        llamar a la pasarela, y el comprador debe bloquear la silla de nuevo.
       parameters:
         - name: orden_id
           in: path
@@ -72,7 +90,7 @@ paths:
         "402":
           description: La pasarela rechazó el cobro; la silla se libera y la orden queda rechazada
         "404": { description: La orden no existe o no es de quien la pide }
-        "409": { description: El bloqueo venció y la silla ya es de otra orden; el cobro se reembolsa (reembolso_pendiente) }
+        "409": { description: "Regla 1: el bloqueo de 10 minutos ya venció (bloqueo_vencido). Si la petición llega después de vence_en, no se cobra. Si el cobro se aprobó pero la silla ya es de otra orden, se reembolsa (reembolso_pendiente)" }
         "504": { description: La pasarela no respondió en 15 s; la silla se libera y la orden queda sin_respuesta }
 
   # ---------------------------------------------------------------
