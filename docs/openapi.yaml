@@ -1,0 +1,368 @@
+openapi: 3.1.0
+info:
+  title: API de boletería de eventos
+  version: 1.0.0
+  description: Contrato del flujo principal de compra y consulta de boletas del Grupo 5.
+
+servers:
+  - url: https://api.boleteria.local/v1
+
+tags:
+  - name: Compra
+    description: Operaciones para bloquear una silla y realizar el pago.
+  - name: Consultas
+    description: Operaciones para consultar disponibilidad, órdenes y boletas.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /eventos/{evento_id}/sillas/disponibilidad:
+    get:
+      tags: [Consultas]
+      summary: Consulta la disponibilidad de sillas
+      description: >
+        Recurso de consulta calculado a partir del estado actual de las sillas.
+        Puede filtrar por localidad. Las sillas bloqueadas vencidas se consideran
+        disponibles, una vez que vence su bloqueo de 10 minutos.
+      operationId: consultarDisponibilidadSillas
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+        - name: localidad
+          in: query
+          required: false
+          description: Localidad o zona que se desea consultar.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Disponibilidad actual del evento.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisponibilidadSillas'
+              examples:
+                disponibilidad:
+                  value:
+                    evento_id: evt-001
+                    localidad: Norte
+                    sillas:
+                      - id: H-14
+                        estado: vendida
+                        precio: 180000
+                      - id: H-15
+                        estado: libre
+                        precio: 180000
+        "401":
+          $ref: '#/components/responses/NoAutorizado'
+        "404":
+          $ref: '#/components/responses/RecursoNoEncontrado'
+        "503":
+          $ref: '#/components/responses/ServicioNoDisponible'
+
+  /ordenes/{orden_id}:
+    get:
+      tags: [Consultas]
+      summary: Consulta el estado de una orden
+      description: Permite al comprador consultar el estado y los datos básicos de su orden.
+      operationId: consultarEstadoOrden
+      parameters:
+        - $ref: '#/components/parameters/OrdenId'
+      responses:
+        "200":
+          description: Estado actual de la orden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoOrden'
+              examples:
+                pagada:
+                  value:
+                    orden_id: orden-123
+                    estado: pagada
+                    silla_id: H-14
+                    monto: 180000
+        "401":
+          $ref: '#/components/responses/NoAutorizado'
+        "403":
+          $ref: '#/components/responses/AccesoDenegado'
+        "404":
+          $ref: '#/components/responses/RecursoNoEncontrado'
+        "503":
+          $ref: '#/components/responses/ServicioNoDisponible'
+
+  /mis-boletas:
+    get:
+      tags: [Consultas]
+      summary: Lista las boletas del comprador autenticado
+      description: Devuelve las boletas visibles del comprador; puede filtrarse por evento.
+      operationId: listarMisBoletas
+      parameters:
+        - name: evento_id
+          in: query
+          required: false
+          description: Identificador opcional para mostrar solo las boletas de un evento.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Boletas del comprador.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListaBoletas'
+              examples:
+                boletas:
+                  value:
+                    boletas:
+                      - boleta_id: bol-001
+                        evento_id: evt-001
+                        orden_id: orden-123
+                        silla_id: H-14
+                        estado: emitida
+                        qr_nominal: true
+        "401":
+          $ref: '#/components/responses/NoAutorizado'
+        "404":
+          $ref: '#/components/responses/RecursoNoEncontrado'
+        "503":
+          $ref: '#/components/responses/ServicioNoDisponible'
+
+  /sillas/{silla_id}/bloqueo:
+    post:
+      tags: [Compra]
+      summary: Bloquea una silla
+      description: >
+        La silla se bloquea por 10 minutos y genera una orden única. Si el bloqueo
+        venció, el asiento vuelve a estar disponible y puede ser tomado por otra
+        persona. Si el bloqueo sigue vigente o la silla ya fue vendida, responde
+        409 y no crea una orden. Se permite un máximo de 4 boletas por persona en
+        el mismo evento; al excederlo responde 422.
+      operationId: bloquearSilla
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SillaId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [evento_id]
+              properties:
+                evento_id:
+                  type: string
+      responses:
+        "201":
+          description: Silla bloqueada y orden creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BloqueoSilla'
+        "401":
+          $ref: '#/components/responses/NoAutorizado'
+        "404":
+          $ref: '#/components/responses/RecursoNoEncontrado'
+        "409":
+          description: La silla está vendida o bloqueada por otra persona.
+        "422":
+          description: Se excedió el límite de boletas por persona.
+        "503":
+          $ref: '#/components/responses/ServicioNoDisponible'
+
+  /ordenes/{orden_id}/pago:
+    post:
+      tags: [Compra]
+      summary: Paga una orden
+      description: >
+        Cobra una orden de forma síncrona. La llave Idempotency-Key debe ser el
+        mismo orden_id de la operación: si llega otra vez, la pasarela devuelve
+        el resultado original y no realiza un cobro adicional. Una confirmación
+        repetida tampoco cambia dos veces la venta ni la emisión del QR.
+      operationId: pagarOrden
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrdenId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Debe coincidir con el orden_id.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [monto]
+              properties:
+                monto:
+                  type: integer
+                  minimum: 1
+                  description: Monto total en pesos colombianos.
+      responses:
+        "200":
+          description: Pago aprobado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagoAprobado'
+        "401":
+          $ref: '#/components/responses/NoAutorizado'
+        "403":
+          $ref: '#/components/responses/AccesoDenegado'
+        "404":
+          $ref: '#/components/responses/RecursoNoEncontrado'
+        "409":
+          description: La Idempotency-Key no coincide con la orden o la orden ya pasó a otro estado.
+        "422":
+          description: El pago fue rechazado, el monto no corresponde o la orden venció.
+        "504":
+          description: La pasarela no respondió dentro del timeout; la silla se libera y el pago puede conciliarse después.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    EventId:
+      name: evento_id
+      in: path
+      required: true
+      schema:
+        type: string
+    OrdenId:
+      name: orden_id
+      in: path
+      required: true
+      schema:
+        type: string
+    SillaId:
+      name: silla_id
+      in: path
+      required: true
+      schema:
+        type: string
+
+  responses:
+    NoAutorizado:
+      description: Falta autenticación o el token no es válido.
+    AccesoDenegado:
+      description: El recurso pertenece a otro comprador.
+    RecursoNoEncontrado:
+      description: El evento, silla, orden o boleta no existe.
+    ServicioNoDisponible:
+      description: El servicio de consulta o base de datos no está disponible.
+
+  schemas:
+    SillaDisponibilidad:
+      type: object
+      required: [id, estado, precio]
+      properties:
+        id:
+          type: string
+          examples: [H-14]
+        estado:
+          type: string
+          enum: [libre, bloqueada, vendida]
+        precio:
+          type: integer
+          minimum: 0
+          description: Precio de la silla en pesos colombianos.
+
+    DisponibilidadSillas:
+      type: object
+      required: [evento_id, sillas]
+      properties:
+        evento_id:
+          type: string
+        localidad:
+          type: string
+        sillas:
+          type: array
+          items:
+            $ref: '#/components/schemas/SillaDisponibilidad'
+
+    EstadoOrden:
+      type: object
+      required: [orden_id, estado, silla_id, monto]
+      properties:
+        orden_id:
+          type: string
+        estado:
+          type: string
+          enum:
+            - creada
+            - pago_en_verificacion
+            - sin_respuesta
+            - rechazada
+            - confirmando
+            - pagada
+            - reembolso_pendiente
+        silla_id:
+          type: string
+        monto:
+          type: integer
+          minimum: 1
+        vence_en:
+          type: string
+          format: date-time
+
+    Boleta:
+      type: object
+      required: [boleta_id, evento_id, orden_id, silla_id, estado, qr_nominal]
+      properties:
+        boleta_id:
+          type: string
+        evento_id:
+          type: string
+        orden_id:
+          type: string
+        silla_id:
+          type: string
+        estado:
+          type: string
+          enum: [emitida, transferida, revocada]
+        qr_nominal:
+          type: boolean
+
+    ListaBoletas:
+      type: object
+      required: [boletas]
+      properties:
+        boletas:
+          type: array
+          items:
+            $ref: '#/components/schemas/Boleta'
+
+    BloqueoSilla:
+      type: object
+      required: [orden_id, silla_id, vence_en]
+      properties:
+        orden_id:
+          type: string
+        silla_id:
+          type: string
+        vence_en:
+          type: string
+          format: date-time
+
+    PagoAprobado:
+      type: object
+      required: [orden_id, estado, silla_id]
+      properties:
+        orden_id:
+          type: string
+        estado:
+          type: string
+          enum: [pagada]
+        silla_id:
+          type: string
