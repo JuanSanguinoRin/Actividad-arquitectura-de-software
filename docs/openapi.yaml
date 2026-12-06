@@ -1,0 +1,105 @@
+openapi: 3.1.0
+info:
+  title: API de Boletería de eventos
+  version: 1.0.0
+  description: >
+    Contrato del flujo principal del Caso 5: comprar una silla numerada
+    (bloquear la silla, pagar y recibir la boleta). Es la flecha entre el
+    comprador y la API de Boletería de la vista de contenedores. Solo contrato,
+    sin implementación.
+servers:
+  - url: https://api.boleteria.example/v1
+
+paths:
+  # ---------------------------------------------------------------
+  # LAURA: operaciones de compra (bloquear silla y pagar).
+  # RUTAS PROVISIONALES: ajustar a lo acordado el sábado.
+  # ---------------------------------------------------------------
+  /sillas/{silla_id}/bloqueo:
+    post:
+      summary: Bloquea una silla para el comprador y crea su orden
+      description: >
+        Reserva la silla (por ejemplo "H-14") de forma atómica y crea la orden
+        con su orden_id, que el servidor genera antes de cualquier cobro. La
+        silla queda bloqueada hasta venceEn; si el bloqueo vence, otro
+        comprador puede tomarla.
+        Si dos compradores piden la misma silla al mismo tiempo, solo uno la
+        obtiene y el otro recibe 409.
+        # ANGELY: aquí van las 2 reglas de negocio (bloqueo de 10 min con
+        # vencimiento y límite de boletas por persona), cada una con su
+        # condición y la respuesta que produce.
+      parameters:
+        - name: silla_id
+          in: path
+          required: true
+          schema: { type: string, examples: ["H-14"] }
+      responses:
+        "201":
+          description: Silla bloqueada y orden creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bloqueo" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "404": { description: La silla no existe }
+        "409": { description: La silla no está disponible porque está vendida o bloqueada por otra orden vigente }
+        "422": { description: La petición incumple una regla de negocio (ver reglas) }
+
+  /ordenes/{orden_id}/pago:
+    post:
+      summary: Paga una orden con la silla bloqueada
+      description: >
+        Cobra el monto de la orden en la pasarela de pagos (espera hasta 15 s)
+        y, si el cobro se aprueba, vende la silla y deja la emisión del QR en
+        la cola interna. La orden_id es la llave de idempotencia: si la
+        petición llega dos veces, o si la pasarela confirma el mismo pago por
+        su webhook después de la respuesta, solo la primera confirmación
+        avanza. La segunda responde 200 con el mismo resultado, no cobra otra
+        vez y no emite otra boleta.
+        Si el cobro se aprueba pero la silla ya es de otra orden, no se vende
+        dos veces: la orden queda en reembolso_pendiente y responde 409.
+      parameters:
+        - name: orden_id
+          in: path
+          required: true
+          schema: { type: string, examples: ["orden-1"] }
+      responses:
+        "200":
+          description: Pago aprobado (también si la petición se repite)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pago" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "402":
+          description: La pasarela rechazó el cobro; la silla se libera y la orden queda rechazada
+        "404": { description: La orden no existe o no es de quien la pide }
+        "409": { description: El bloqueo venció y la silla ya es de otra orden; el cobro se reembolsa (reembolso_pendiente) }
+        "504": { description: La pasarela no respondió en 15 s; la silla se libera y la orden queda sin_respuesta }
+
+  # ---------------------------------------------------------------
+  # JUAN SEBASTIÁN: consultas (disponibilidad de sillas, estado de
+  # mi orden, mis boletas). Agregar aquí sus rutas.
+  # ---------------------------------------------------------------
+
+components:
+  responses:
+    NoAutenticado:
+      description: Falta la sesión o no es válida
+  schemas:
+    Bloqueo:
+      type: object
+      required: [orden_id, silla_id, vence_en]
+      properties:
+        orden_id: { type: string, examples: ["orden-1"] }
+        silla_id: { type: string, examples: ["H-14"] }
+        vence_en: { type: string, format: date-time }
+    Pago:
+      type: object
+      required: [orden_id, estado]
+      properties:
+        orden_id: { type: string }
+        estado:
+          type: string
+          enum: [pagada]
+        ya_pagada:
+          type: boolean
+          description: Es true cuando la orden ya estaba pagada y esta petición solo repite el resultado.
