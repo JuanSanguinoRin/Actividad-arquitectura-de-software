@@ -75,3 +75,24 @@ https://youtu.be/Qbo2FczXPUg
 | Juan Sebastián Sanguino Rincón | Táctica 1: bloqueo atómico con vencimiento (`src/sillas/repositorio-sillas.js`) | 4. La táctica |
 | Laura Alejandra Caballero Prada | Táctica 2: idempotencia con `orden_id` (`src/ventas/checkout.js`, `src/ventas/ordenes.js`) y flujo del checkout | 5. El costo |
 | Juan David Mendoza Ropero | Estructura del proyecto, camino sin táctica, pasarela simulada y prueba del escenario que falla | 6. Qué queda pendiente |
+
+
+## Examen final — Contrato de la API de boletería de eventos
+
+El Grupo 5 documentó y probó el contrato de la API para el flujo principal de compra de boletas.
+
+- [Video del examen final — Grupo 5](https://youtu.be/bakwB_VxNEs)
+- [Contrato de la API en OpenAPI](docs/openapi.yaml)
+- [Prueba del contrato con un agente de IA](docs/prueba-contrato.md)
+- [Cierre y reflexión del grupo](docs/cierre.md)
+
+### Aportes de los integrantes al examen final
+
+| Integrante | Aporte | Participación en el video |
+| --- | --- | --- |
+| Juan Sebastián Sanguino Rincón | Documentación de las consultas de disponibilidad de sillas, estado de la orden y boletas del comprador. | Flujo de compra y recurso de disponibilidad. |
+| Laura Alejandra Caballero Prada | Estructura del contrato y documentación del bloqueo de sillas, el pago y la prevención de cobros duplicados por `orden_id`. | Operación de pago. |
+| Angely Sofia Pino Gonzalez | Redacción de las reglas de bloqueo por 10 minutos y límite de boletas por persona. Revisión de los errores de las operaciones. | Reglas de negocio. |
+| Juan David Mendoza Ropero | Prueba del contrato con un agente de IA, documentación de tres suposiciones y aplicación de los cambios al YAML. | Prueba del contrato y cambios realizados. |
+| David Santiago Rincón | Redacción del cierre, preparación del guion y revisión de la coherencia entre el video y el repositorio. | Decisión de arquitectura y atajo pendiente. |
+| Nicolas Felipe Meneses Peinado | Validación del contrato en Swagger Editor, captura de la documentación, edición y subida del video. | Edición y publicación del video. |
